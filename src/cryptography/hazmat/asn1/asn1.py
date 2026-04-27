@@ -115,24 +115,6 @@ def _normalize_field_type(
     else:
         annotation = declarative_asn1.Annotation()
 
-    if annotation.size is not None and (
-        typing.get_origin(field_type) not in (builtins.list, SetOf)
-        and field_type
-        not in (
-            builtins.bytes,
-            builtins.str,
-            BitString,
-            IA5String,
-            PrintableString,
-        )
-    ):
-        raise TypeError(
-            f"field '{field_name}' has a SIZE annotation, but SIZE "
-            "annotations are only supported for fields of types: "
-            "[SEQUENCE OF, SET OF, BIT STRING, OCTET STRING, UTF8String, "
-            "PrintableString, IA5String]"
-        )
-
     if field_type is TLV:
         if isinstance(annotation.encoding, Implicit):
             raise TypeError(
@@ -145,6 +127,7 @@ def _normalize_field_type(
                 "DEFAULT annotations are not supported for TLV types."
             )
 
+    optional_type = None
     if hasattr(field_type, "__asn1_root__"):
         root_type = field_type.__asn1_root__
         if not isinstance(
@@ -242,6 +225,24 @@ def _normalize_field_type(
         rust_field_type = declarative_asn1.Type.SetOf(inner_type)
     else:
         rust_field_type = declarative_asn1.non_root_python_to_rust(field_type)
+
+    if annotation.size is not None and (
+        typing.get_origin(field_type) not in (builtins.list, SetOf)
+        and (field_type if not optional_type else optional_type)
+        not in (
+            builtins.bytes,
+            builtins.str,
+            BitString,
+            IA5String,
+            PrintableString,
+        )
+    ):
+        raise TypeError(
+            f"field '{field_name}' has a SIZE annotation, but SIZE "
+            "annotations are only supported for fields of types: "
+            "[SEQUENCE OF, SET OF, BIT STRING, OCTET STRING, UTF8String, "
+            "PrintableString, IA5String]"
+        )
 
     return declarative_asn1.AnnotatedType(rust_field_type, annotation)
 
