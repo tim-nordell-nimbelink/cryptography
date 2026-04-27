@@ -26,6 +26,7 @@ else:
 
 T = typing.TypeVar("T", covariant=True)
 U = typing.TypeVar("U")
+V = typing.TypeVar("V")
 Tag = typing.TypeVar("Tag", bound=LiteralString)
 
 
@@ -303,9 +304,9 @@ def _annotate_fields(
     return fields
 
 
-def _register_asn1_sequence(cls: type[U]) -> None:
+def _register_asn1_sequence(cls: type[U], tag: None | Tag = None) -> None:
     raw_fields = typing.get_type_hints(cls, include_extras=True)
-    root = declarative_asn1.Type.Sequence(cls, _annotate_fields(raw_fields))
+    root = declarative_asn1.Type.Sequence(cls, _annotate_fields(raw_fields), tag)
 
     setattr(cls, "__asn1_root__", root)
 
@@ -371,18 +372,32 @@ if sys.version_info < (3, 11):
 
 else:
 
+    @typing.overload
+    def sequence(cls: type[U]) -> type[U]: ...
+
+    @typing.overload
+    def sequence(*, tag: Tag | None) -> typing.Callable[[type[U]], type[U]]: ...
+
     @typing.dataclass_transform(kw_only_default=True)
-    def sequence(cls: type[U]) -> type[U]:
-        # Only add an __init__ method, with keyword-only
-        # parameters.
-        dataclass_cls = dataclasses.dataclass(
-            repr=False,
-            eq=False,
-            match_args=False,
-            kw_only=True,
-        )(cls)
-        _register_asn1_sequence(dataclass_cls)
-        return dataclass_cls
+    def sequence(
+        cls: type[U] | None = None, *, tag: Tag | None = None
+    ) -> type[U] | typing.Callable[[type[V]], type[V]]:
+        def decorator(cls: type[T]) -> type[T]:
+            # Only add an __init__ method, with keyword-only
+            # parameters.
+            dataclass_cls = dataclasses.dataclass(
+                repr=False,
+                eq=False,
+                match_args=False,
+                kw_only=True,
+            )(cls)
+            _register_asn1_sequence(dataclass_cls, tag=tag)
+            return dataclass_cls
+
+        if cls:
+            return decorator(cls)
+
+        return decorator
 
     @typing.dataclass_transform(kw_only_default=True)
     def set(cls: type[U]) -> type[U]:

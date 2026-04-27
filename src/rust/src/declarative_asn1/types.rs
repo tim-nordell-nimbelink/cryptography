@@ -11,6 +11,10 @@ use pyo3::{IntoPyObject, PyTypeInfo};
 
 use crate::error::CryptographyError;
 
+pub(crate) fn select_encoding<'a, T>(x: &'a Option<T>, y: &'a Option<T>) -> &'a Option<T> {
+    if x.is_some() {x} else {y}
+}
+
 /// Internal type representation for mapping between
 /// Python and ASN.1.
 #[pyo3::pyclass(frozen, module = "cryptography.hazmat.bindings._rust.asn1")]
@@ -20,7 +24,7 @@ pub enum Type {
     /// SEQUENCE (`class`, `dict`)
     /// The first element is the Python class that represents the sequence,
     /// the second element is a dict of the (already converted) fields of the class.
-    Sequence(pyo3::Py<pyo3::types::PyType>, pyo3::Py<pyo3::types::PyDict>),
+    Sequence(pyo3::Py<pyo3::types::PyType>, pyo3::Py<pyo3::types::PyDict>, Option<pyo3::Py<Encoding>>),
     /// SEQUENCE OF (`list[`T`]`)
     SequenceOf(pyo3::Py<AnnotatedType>),
     /// SET(`class`, `dict`)
@@ -634,7 +638,7 @@ pub(crate) fn is_tag_valid_for_type(
     encoding: &Option<pyo3::Py<Encoding>>,
 ) -> bool {
     match type_ {
-        Type::Sequence(_, _) => check_tag_with_encoding(asn1::Sequence::TAG, encoding, tag),
+        Type::Sequence(_, _, sequence_tag) => check_tag_with_encoding(asn1::Sequence::TAG, select_encoding(encoding, sequence_tag), tag),
         Type::Set(_, _) => check_tag_with_encoding(asn1::Set::TAG, encoding, tag),
         Type::SequenceOf(_) => check_tag_with_encoding(asn1::Sequence::TAG, encoding, tag),
         Type::SetOf(_) => check_tag_with_encoding(asn1::SetOf::<()>::TAG, encoding, tag),

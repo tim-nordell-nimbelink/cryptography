@@ -7,7 +7,7 @@ use pyo3::types::{PyAnyMethods, PyListMethods};
 
 use crate::asn1::big_byte_slice_to_py_int;
 use crate::declarative_asn1::types::{
-    check_size_constraint, is_tag_valid_for_type, is_tag_valid_for_variant, AnnotatedType,
+    select_encoding, check_size_constraint, is_tag_valid_for_type, is_tag_valid_for_variant, AnnotatedType,
     Annotation, BitString, Encoding, GeneralizedTime, IA5String, Null, PrintableString, SetOf, Tlv,
     Type, UtcTime, Variant,
 };
@@ -257,8 +257,8 @@ pub(crate) fn decode_annotated_type<'a>(
     }
 
     let decoded = match &inner {
-        Type::Sequence(cls, fields) => {
-            let seq_parse_result = read_value::<asn1::Sequence<'_>>(parser, encoding)?;
+        Type::Sequence(cls, fields, _encoding) => {
+            let seq_parse_result = read_value::<asn1::Sequence<'_>>(parser, select_encoding(encoding, _encoding))?;
 
             seq_parse_result.parse(|d| -> ParseResult<pyo3::Bound<'a, pyo3::PyAny>> {
                 let kwargs = pyo3::types::PyDict::new(py);

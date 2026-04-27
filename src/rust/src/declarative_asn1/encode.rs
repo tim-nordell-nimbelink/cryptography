@@ -7,7 +7,7 @@ use pyo3::types::{PyAnyMethods, PyListMethods};
 
 use crate::declarative_asn1::types::{
     check_size_constraint, AnnotatedType, AnnotatedTypeObject, BitString, Encoding,
-    GeneralizedTime, IA5String, PrintableString, Type, UtcTime, Variant,
+    GeneralizedTime, IA5String, PrintableString, Type, UtcTime, Variant, select_encoding,
 };
 use crate::error::CryptographyError;
 
@@ -48,7 +48,7 @@ impl asn1::Asn1Writable for AnnotatedTypeObject<'_> {
         let encoding = &annotation.encoding;
         let inner = annotated_type.inner.get();
         match &inner {
-            Type::Sequence(_cls, fields) => write_value(
+            Type::Sequence(_cls, fields, _encoding) => write_value(
                 writer,
                 &asn1::SequenceWriter::new(&|w| {
                     for (name, ann_type) in fields.bind(py).into_iter() {
@@ -62,7 +62,7 @@ impl asn1::Asn1Writable for AnnotatedTypeObject<'_> {
                     }
                     Ok(())
                 }),
-                encoding,
+                select_encoding(encoding, _encoding),
             ),
             Type::SequenceOf(cls) => {
                 let values: Vec<AnnotatedTypeObject<'_>> = value
