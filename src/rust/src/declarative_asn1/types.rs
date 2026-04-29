@@ -4,7 +4,7 @@
 
 use asn1::{
     IA5String as Asn1IA5String, PrintableString as Asn1PrintableString, SimpleAsn1Readable,
-    UtcTime as Asn1UtcTime,
+    UtcTime as Asn1UtcTime, TagClass as Asn1TagClass,
 };
 use pyo3::types::{PyAnyMethods, PySequenceMethods, PyTzInfoAccess};
 use pyo3::{IntoPyObject, PyTypeInfo};
@@ -126,9 +126,31 @@ impl Annotation {
 }
 
 #[pyo3::pyclass(frozen, module = "cryptography.hazmat.bindings._rust.asn1")]
+#[derive(PartialEq)]
+pub enum TagClass {
+    Application,
+    ContextSpecific,
+    Private,
+}
+
+pub(crate) fn to_asn1_tagclass(class: &Option<pyo3::Py<TagClass>>) -> Asn1TagClass {
+    match class {
+        Some(val) => match val.get() {
+            TagClass::Application => Asn1TagClass::Application,
+            TagClass::ContextSpecific => Asn1TagClass::ContextSpecific,
+            TagClass::Private => Asn1TagClass::Private,
+        },
+        None => Asn1TagClass::ContextSpecific,
+    }
+}
+
+#[pyo3::pyclass(frozen, module = "cryptography.hazmat.bindings._rust.asn1")]
 pub enum Encoding {
-    Implicit(u32),
-    Explicit(u32),
+    #[pyo3(constructor = (_0, _1 = None, /))]
+    Implicit(u32, Option<pyo3::Py<TagClass>>),
+
+    #[pyo3(constructor = (_0, _1 = None, /))]
+    Explicit(u32, Option<pyo3::Py<TagClass>>),
 }
 
 #[pyo3::pyclass(frozen, module = "cryptography.hazmat.bindings._rust.asn1")]
@@ -597,8 +619,8 @@ fn check_tag_with_encoding(
 ) -> bool {
     let tag_with_encoding = match encoding {
         Some(e) => match e.get() {
-            Encoding::Implicit(n) => asn1::implicit_tag(*n, tag_without_encoding),
-            Encoding::Explicit(n) => asn1::explicit_tag(*n),
+            Encoding::Implicit(n, c) => asn1::implicit_tag_with_class(*n, to_asn1_tagclass(c), tag_without_encoding),
+            Encoding::Explicit(n, c) => asn1::explicit_tag_with_class(*n, to_asn1_tagclass(c)),
         },
         None => tag_without_encoding,
     };
@@ -620,8 +642,8 @@ pub(crate) fn is_tag_valid_for_variant(
     // we use the encoding of the variant.
     let encoding_to_match = match encoding {
         Some(e) => match e.get() {
-            Encoding::Implicit(_) => &ann_type.annotation.get().encoding,
-            Encoding::Explicit(_) => encoding,
+            Encoding::Implicit(_, _) => &ann_type.annotation.get().encoding,
+            Encoding::Explicit(_, _) => encoding,
         },
         None => &ann_type.annotation.get().encoding,
     };
@@ -669,8 +691,8 @@ pub(crate) fn is_tag_valid_for_type(
                 Some(e) => match e.get() {
                     // TLVs with implicit annotations are not supported
                     // (they are caught first at the Python level)
-                    Encoding::Implicit(_) => false,
-                    Encoding::Explicit(n) => tag == asn1::explicit_tag(*n),
+                    Encoding::Implicit(_, _) => false,
+                    Encoding::Explicit(n, c) => tag == asn1::explicit_tag_with_class(*n, to_asn1_tagclass(c)),
                 },
                 // When reading TLVs we accept any tag
                 None => true,
@@ -784,7 +806,7 @@ mod tests {
                 ann_type,
                 tag_name: None,
             };
-            let encoding = pyo3::Py::new(py, Encoding::Implicit(3)).ok();
+            let encoding = pyo3::Py::new(py, Encoding::Implicit(3, None)).ok();
             assert!(is_tag_valid_for_variant(
                 py,
                 asn1::BigInt::TAG,
@@ -808,7 +830,7 @@ mod tests {
                 &None
             ));
 
-            let implicit_encoding = pyo3::Py::new(py, Encoding::Implicit(3)).ok();
+            let implicit_encoding = pyo3::Py::new(py, Encoding::Implicit(3, None)).ok();
             assert!(!is_tag_valid_for_type(
                 py,
                 asn1::BigInt::TAG,
@@ -816,7 +838,7 @@ mod tests {
                 &implicit_encoding
             ));
 
-            let explicit_encoding = pyo3::Py::new(py, Encoding::Explicit(3)).ok();
+            let explicit_encoding = pyo3::Py::new(py, Encoding::Explicit(3, None)).ok();
             assert!(is_tag_valid_for_type(
                 py,
                 asn1::explicit_tag(3),

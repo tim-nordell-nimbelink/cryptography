@@ -424,6 +424,11 @@ SetOf = declarative_asn1.SetOf
 
 Explicit = declarative_asn1.Encoding.Explicit
 Implicit = declarative_asn1.Encoding.Implicit
+
+Application = declarative_asn1.TagClass.Application
+ContextSpecific = declarative_asn1.TagClass.ContextSpecific
+Private = declarative_asn1.TagClass.Private
+
 Size = declarative_asn1.Size
 
 PrintableString = declarative_asn1.PrintableString

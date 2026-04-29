@@ -6,8 +6,7 @@ use asn1::{SimpleAsn1Writable, Writer};
 use pyo3::types::{PyAnyMethods, PyListMethods};
 
 use crate::declarative_asn1::types::{
-    check_size_constraint, AnnotatedType, AnnotatedTypeObject, BitString, Encoding,
-    GeneralizedTime, IA5String, PrintableString, Type, UtcTime, Variant, select_encoding,
+    AnnotatedType, AnnotatedTypeObject, BitString, Encoding, GeneralizedTime, IA5String, PrintableString, Type, UtcTime, Variant, check_size_constraint, select_encoding, to_asn1_tagclass
 };
 use crate::error::CryptographyError;
 
@@ -18,8 +17,8 @@ fn write_value<T: SimpleAsn1Writable>(
 ) -> Result<(), T::Error> {
     match encoding {
         Some(e) => match e.get() {
-            Encoding::Implicit(tag) => writer.write_implicit_element(value, *tag),
-            Encoding::Explicit(tag) => writer.write_explicit_element(value, *tag),
+            Encoding::Implicit(n, c) => writer.write_implicit_element_with_class(value, *n, to_asn1_tagclass(c)),
+            Encoding::Explicit(n, c) => writer.write_explicit_element_with_class(value, *n, to_asn1_tagclass(c)),
         },
         None => writer.write_element(value),
     }
@@ -158,15 +157,15 @@ impl asn1::Asn1Writable for AnnotatedTypeObject<'_> {
                         match encoding {
                             Some(e) => match e.get() {
                                 // CHOICEs cannot be IMPLICIT. See X.680 section 31.2.9.
-                                Encoding::Implicit(_) => {
+                                Encoding::Implicit(_, _) => {
                                     return Err(CryptographyError::Py(
                                         pyo3::exceptions::PyValueError::new_err(
                                             "CHOICE fields cannot be IMPLICIT".to_string(),
                                         ),
                                     ));
                                 }
-                                Encoding::Explicit(n) => {
-                                    return writer.write_explicit_element(&object, *n)
+                                Encoding::Explicit(n, c) => {
+                                    return writer.write_explicit_element_with_class(&object, *n, to_asn1_tagclass(c))
                                 }
                             },
                             None => return object.write(writer),
@@ -299,7 +298,7 @@ mod tests {
             let choice = Type::Choice(pyo3::types::PyList::new(py, variants).unwrap().unbind());
             let annotation = Annotation {
                 default: None,
-                encoding: Some(pyo3::Py::new(py, Encoding::Implicit(0)).unwrap()),
+                encoding: Some(pyo3::Py::new(py, Encoding::Implicit(0, None)).unwrap()),
                 size: None,
             };
             let ann_type = AnnotatedType {

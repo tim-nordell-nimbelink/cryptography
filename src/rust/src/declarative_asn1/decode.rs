@@ -7,9 +7,7 @@ use pyo3::types::{PyAnyMethods, PyListMethods};
 
 use crate::asn1::big_byte_slice_to_py_int;
 use crate::declarative_asn1::types::{
-    select_encoding, check_size_constraint, is_tag_valid_for_type, is_tag_valid_for_variant, AnnotatedType,
-    Annotation, BitString, Encoding, GeneralizedTime, IA5String, Null, PrintableString, SetOf, Tlv,
-    Type, UtcTime, Variant,
+    AnnotatedType, Annotation, BitString, Encoding, GeneralizedTime, IA5String, Null, PrintableString, SetOf, Tlv, Type, UtcTime, Variant, check_size_constraint, is_tag_valid_for_type, is_tag_valid_for_variant, select_encoding, to_asn1_tagclass
 };
 use crate::error::CryptographyError;
 
@@ -21,8 +19,8 @@ fn read_value<'a, T: asn1::SimpleAsn1Readable<'a>>(
 ) -> ParseResult<T> {
     let value = match encoding {
         Some(e) => match e.get() {
-            Encoding::Implicit(n) => parser.read_implicit_element::<T>(*n),
-            Encoding::Explicit(n) => parser.read_explicit_element::<T>(*n),
+            Encoding::Implicit(n, c) => parser.read_implicit_element_with_class::<T>(*n, to_asn1_tagclass(c)),
+            Encoding::Explicit(n, c) => parser.read_explicit_element_with_class::<T>(*n, to_asn1_tagclass(c)),
         },
         None => parser.read_element::<T>(),
     }?;
@@ -168,13 +166,13 @@ fn decode_tlv<'a>(
 ) -> ParseResult<pyo3::Bound<'a, Tlv>> {
     let tlv = match encoding {
         Some(e) => match e.get() {
-            Encoding::Implicit(_) => Err(CryptographyError::Py(
+            Encoding::Implicit(_, _) => Err(CryptographyError::Py(
                 // We don't support IMPLICIT TLV
                 pyo3::exceptions::PyValueError::new_err(
                     "invalid type definition: TLV/ANY fields cannot be implicitly encoded",
                 ),
             ))?,
-            Encoding::Explicit(n) => parser.read_explicit_element::<asn1::Tlv<'_>>(*n),
+            Encoding::Explicit(n, c)  => parser.read_explicit_element_with_class::<asn1::Tlv<'_>>(*n, to_asn1_tagclass(c)),
         },
         None => parser.read_element::<asn1::Tlv<'_>>(),
     }?;
@@ -206,18 +204,18 @@ fn decode_choice_with_encoding<'a>(
     encoding: &Encoding,
 ) -> ParseResult<pyo3::Bound<'a, pyo3::PyAny>> {
     match encoding {
-        Encoding::Implicit(_) => Err(CryptographyError::Py(
+        Encoding::Implicit(..) => Err(CryptographyError::Py(
             // CHOICEs cannot be IMPLICIT. See X.680 section 31.2.9.
             pyo3::exceptions::PyValueError::new_err(
                 "invalid type definition: CHOICE fields cannot be implicitly encoded",
             ),
         ))?,
-        Encoding::Explicit(n) => {
+        Encoding::Explicit(n, c) => {
             // Since we don't know which of the variants is present for this
             // CHOICE field, we'll parse this as a generic TLV encoded with
             // EXPLICIT, so `read_explicit_element` will consume the EXPLICIT
             // wrapper tag, and the TLV data will contain the variant.
-            let tlv = parser.read_explicit_element::<asn1::Tlv<'_>>(*n)?;
+            let tlv = parser.read_explicit_element_with_class::<asn1::Tlv<'_>>(*n, to_asn1_tagclass(c))?;
             let type_without_explicit = AnnotatedType {
                 inner: ann_type.inner.clone_ref(py),
                 annotation: pyo3::Py::new(
@@ -406,7 +404,7 @@ mod tests {
                     inner: pyo3::Py::new(py, choice)?,
                     annotation: pyo3::Py::new(py, annotation)?,
                 };
-                let encoding = Encoding::Implicit(0);
+                let encoding = Encoding::Implicit(0, None);
                 super::decode_choice_with_encoding(py, parser, &ann_type, &encoding)
             });
             assert!(result.is_err());
@@ -421,7 +419,7 @@ mod tests {
         pyo3::Python::initialize();
         pyo3::Python::attach(|py| {
             let result = asn1::parse(&[], |parser| {
-                let encoding = pyo3::Py::new(py, Encoding::Implicit(0)).ok();
+                let encoding = pyo3::Py::new(py, Encoding::Implicit(0, None)).ok();
                 super::decode_tlv(py, parser, &encoding)
             });
             assert!(result.is_err());

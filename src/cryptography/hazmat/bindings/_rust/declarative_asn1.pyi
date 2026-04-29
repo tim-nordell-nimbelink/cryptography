@@ -43,6 +43,13 @@ class Encoding:
     Implicit: typing.ClassVar[type]
     Explicit: typing.ClassVar[type]
 
+# TagClass is a Rust enum with tuple variants. For now, we express the type
+# annotations like this:
+class TagClass:
+    Application: typing.ClassVar[type]
+    ContextSpecific: typing.ClassVar[type]
+    Private: typing.ClassVar[type]
+
 class Size:
     min: int
     max: int | None
@@ -114,8 +121,6 @@ class Tlv:
     @property
     def data(self) -> memoryview: ...
     def parse(self, cls: type): ...
-
-T = typing.TypeVar("T")
 
 class SetOf(typing.Generic[T]):
     def __new__(cls, inner: list[T]) -> SetOf[T]: ...
