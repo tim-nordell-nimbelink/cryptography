@@ -18,13 +18,19 @@ pub(crate) fn select_encoding<'a, T>(x: &'a Option<T>, y: &'a Option<T>) -> &'a 
 /// Internal type representation for mapping between
 /// Python and ASN.1.
 #[pyo3::pyclass(frozen, module = "cryptography.hazmat.bindings._rust.asn1")]
+#[derive(Debug)]
 pub enum Type {
     // Core ASN.1 types
     //
     /// SEQUENCE (`class`, `dict`)
     /// The first element is the Python class that represents the sequence,
     /// the second element is a dict of the (already converted) fields of the class.
-    Sequence(pyo3::Py<pyo3::types::PyType>, pyo3::Py<pyo3::types::PyDict>, Option<pyo3::Py<Encoding>>),
+    /// the third element is an optional encoding for the sequence itself
+    Sequence(
+        pyo3::Py<pyo3::types::PyType>, 
+        pyo3::Py<pyo3::types::PyDict>, 
+        Option<pyo3::Py<Encoding>>,
+    ),
     /// SEQUENCE OF (`list[`T`]`)
     SequenceOf(pyo3::Py<AnnotatedType>),
     /// SET(`class`, `dict`)
@@ -35,6 +41,8 @@ pub enum Type {
     SetOf(pyo3::Py<AnnotatedType>),
     /// OPTIONAL (`T | None`)
     Option(pyo3::Py<AnnotatedType>),
+    /// Python class wrapper for other types
+    Wraps(pyo3::Py<pyo3::types::PyType>, pyo3::Py<AnnotatedType>),
     /// CHOICE (`T | U | ...`)
     /// The list contains elements of type Variant
     Choice(pyo3::Py<pyo3::types::PyList>),
@@ -145,6 +153,7 @@ pub(crate) fn to_asn1_tagclass(class: &Option<pyo3::Py<TagClass>>) -> Asn1TagCla
 }
 
 #[pyo3::pyclass(frozen, module = "cryptography.hazmat.bindings._rust.asn1")]
+#[derive(Debug)]
 pub enum Encoding {
     #[pyo3(constructor = (_0, _1 = None, /))]
     Implicit(u32, Option<pyo3::Py<TagClass>>),
@@ -610,6 +619,24 @@ pub(crate) fn python_class_to_annotated<'p>(
     }
 }
 
+// pub(crate) fn explicit_annotated_to_implicit<'a>(
+//     py: pyo3::Python<'a>,
+//     ann_type: &AnnotatedType,
+//     inner_encoding: &'a pyo3::Py<Encoding>,
+// ) -> Result<AnnotatedType, CryptographyError> {
+//     Ok(AnnotatedType {
+//         inner: ann_type.inner.clone_ref(py),
+//         annotation: pyo3::Py::new(
+//             py,
+//             Annotation {
+//                 default: ann_type.annotation.get().default,
+//                 encoding: Some(inner_encoding.clone_ref(py)),
+//                 size: ann_type.annotation.get().size,
+//             },
+//         )?,
+//     })
+// }
+
 // Checks if encoding `tag_without_encoding` using `encoding` results
 // in `tag`
 fn check_tag_with_encoding(
@@ -665,6 +692,11 @@ pub(crate) fn is_tag_valid_for_type(
         Type::SequenceOf(_) => check_tag_with_encoding(asn1::Sequence::TAG, encoding, tag),
         Type::SetOf(_) => check_tag_with_encoding(asn1::SetOf::<()>::TAG, encoding, tag),
         Type::Option(t) => is_tag_valid_for_type(py, tag, t.get().inner.get(), encoding),
+        Type::Wraps(_, t) => {
+            let annotation = &t.get().annotation.get();
+            let encoding = select_encoding(encoding, &annotation.encoding);
+            is_tag_valid_for_type(py, tag, t.get().inner.get(), encoding)
+        }
         Type::Choice(variants) => variants.bind(py).into_iter().any(|v| {
             is_tag_valid_for_variant(py, tag, v.cast::<Variant>().unwrap().get(), encoding)
         }),

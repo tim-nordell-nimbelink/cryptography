@@ -6,7 +6,7 @@ use asn1::{SimpleAsn1Writable, Writer};
 use pyo3::types::{PyAnyMethods, PyListMethods};
 
 use crate::declarative_asn1::types::{
-    AnnotatedType, AnnotatedTypeObject, BitString, Encoding, GeneralizedTime, IA5String, PrintableString, Type, UtcTime, Variant, check_size_constraint, select_encoding, to_asn1_tagclass
+    Annotation, AnnotatedType, AnnotatedTypeObject, BitString, Encoding, GeneralizedTime, IA5String, PrintableString, Type, UtcTime, Variant, check_size_constraint, select_encoding, to_asn1_tagclass
 };
 use crate::error::CryptographyError;
 
@@ -46,6 +46,56 @@ impl asn1::Asn1Writable for AnnotatedTypeObject<'_> {
         let annotation = &annotated_type.annotation.get();
         let encoding = &annotation.encoding;
         let inner = annotated_type.inner.get();
+
+        // Determine if we have an explicit of an implicit...
+        if let Some(e) = encoding {
+            match e.get() {
+                Encoding::Explicit(n, c) => {
+                    // Nab the inner encoding
+                    if let Some(inner_encoding) = match inner {
+                        Type::Sequence(_, _, e) => e,
+                        Type::Wraps(_, t) => &t.get().annotation.get().encoding,
+                        _ => &None,
+                    } {
+                        match inner_encoding.get() {
+                            Encoding::Implicit(..) => {
+                                // Switch the inner encoding
+                                let inner_ann_type = AnnotatedType {
+                                    inner: self.annotated_type.inner.clone_ref(py),
+                                    annotation: pyo3::Py::new(
+                                        py,
+                                        Annotation {
+                                            default: None,
+                                            encoding: Some(inner_encoding.clone_ref(py)),
+                                            size: None,
+                                        },
+                                    )?,
+                                };
+
+                                writer.write_implicit_element_with_class(
+                                    &asn1::SequenceWriter::<CryptographyError>::new(&|w| {
+                                        let object = AnnotatedTypeObject {
+                                            annotated_type: &inner_ann_type,
+                                            value: self.value.clone(),
+                                        };
+                                        w.write_element(&object)?;
+                                        Ok(())
+                                    }),
+                                    *n,
+                                    to_asn1_tagclass(c),
+                                )?;
+
+                                return Ok(())
+                            }
+                            _ => (),
+                        }
+                    }
+
+                },
+                _ => (),
+            }
+        }
+
         match &inner {
             Type::Sequence(_cls, fields, _encoding) => write_value(
                 writer,
@@ -125,6 +175,46 @@ impl asn1::Asn1Writable for AnnotatedTypeObject<'_> {
                 } else {
                     // Missing OPTIONAL values are omitted from DER encoding
                     Ok(())
+                }
+            }
+            Type::Wraps(_cls, field) => {
+                // Multiple cases to consider.
+                //  - Wrapped item has annotation
+                //      - Wrapped item placed inside sequence with implicit tag
+                //      - Wrapped item placed inside sequence with explicit tag
+                //  - Wrapped item lacks annotation
+                //      - Wrapped item placed inside sequence with implicit tag
+                //      - Wrapped item placed inside sequence with explicit tag
+                //
+                // Since rust-asn1 doesn't handle an explicit of an implicit tag,
+                // we wrap this situation inside a sequence with an implicit tag.
+                //
+                // Nab value we're writing out first.
+                let value = if value.hasattr("__to_asn1__")? {
+                    value.call_method0("__to_asn1__")?.into_any()
+                } else {
+                    value
+                };
+                match &encoding {
+                    Some(_) => {
+                        // Utilize the outer implicit against the internal type
+                        let object = AnnotatedTypeObject {
+                            annotated_type: &AnnotatedType {
+                                inner: field.get().inner.clone_ref(py),
+                                annotation: annotated_type.annotation.clone_ref(py),
+                            },
+                            value: value,
+                        };
+                        object.write(writer)
+                    },
+                    None => {
+                        // Otherwise, just pass along the internal type as-is.
+                        let inner_object = AnnotatedTypeObject {
+                            annotated_type: field.get(),
+                            value: value,
+                        };
+                        inner_object.write(writer)
+                    },
                 }
             }
             Type::Choice(ts) => {

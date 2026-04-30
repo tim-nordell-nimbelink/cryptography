@@ -254,9 +254,55 @@ pub(crate) fn decode_annotated_type<'a>(
         }
     }
 
+    // Determine if we have an explicit of an implicit...
+    if let Some(e) = encoding {
+        match e.get() {
+            Encoding::Explicit(n, c) => {
+                // Nab the inner encoding
+                if let Some(inner_encoding) = match inner {
+                    Type::Sequence(_, _, e) => e,
+                    Type::Wraps(_, t) => &t.get().annotation.get().encoding,
+                    _ => &None,
+                } {
+                    match inner_encoding.get() {
+                        Encoding::Implicit(..) => {
+                            // Switch the encoding for the "annotated type"
+                            // passed in to be implicit
+                            let inner_ann_type = AnnotatedType {
+                                inner: ann_type.inner.clone_ref(py),
+                                annotation: pyo3::Py::new(
+                                    py,
+                                    Annotation {
+                                        default: None,
+                                        encoding: Some(inner_encoding.clone_ref(py)),
+                                        size: None,
+                                    },
+                                )?,
+                            };
+
+                            // // If we're doing an explicit of an implicit,
+                            // // let's wrap it. We can't utilize anything built into
+                            // // the asn1 library, but we can create an implicit sequence
+                            // // with the outer tag to mimic what this should be encoded as.
+                            // // Wrap this explicit encoding into a sequence read.
+                            let seq_parse_result = parser.read_implicit_element_with_class::<asn1::Sequence<'_>>(*n, to_asn1_tagclass(c))?;
+                            return Ok(seq_parse_result.parse(|d| -> ParseResult<pyo3::Bound<'a, pyo3::PyAny>> {
+                                 let val = decode_annotated_type(py, d, &inner_ann_type)?;
+                                 Ok(val)
+                            })?)
+                        }
+                        _ => (),
+                    }
+                }
+
+            },
+            _ => (),
+        }
+    }
+
     let decoded = match &inner {
-        Type::Sequence(cls, fields, _encoding) => {
-            let seq_parse_result = read_value::<asn1::Sequence<'_>>(parser, select_encoding(encoding, _encoding))?;
+        Type::Sequence(cls, fields, outer_encoding) => {
+            let seq_parse_result = read_value::<asn1::Sequence<'_>>(parser, select_encoding(encoding, outer_encoding))?;
 
             seq_parse_result.parse(|d| -> ParseResult<pyo3::Bound<'a, pyo3::PyAny>> {
                 let kwargs = pyo3::types::PyDict::new(py);
@@ -334,6 +380,38 @@ pub(crate) fn decode_annotated_type<'a>(
                 _ => pyo3::types::PyNone::get(py).to_owned().into_any(),
             }
         }
+        Type::Wraps(cls, field) => {
+            // Multiple cases to consider.
+            //  - Wrapped item has annotation
+            //      - Wrapped item placed inside sequence with implicit tag
+            //      - Wrapped item placed inside sequence with explicit tag
+            //  - Wrapped item lacks annotation
+            //      - Wrapped item placed inside sequence with implicit tag
+            //      - Wrapped item placed inside sequence with explicit tag
+            //
+            // Since rust-asn1 doesn't handle an explicit of an implicit tag,
+            // we wrap this situation inside a sequence with an implicit tag.
+            let val = match &encoding {
+                Some(_) => {
+                    // Utilize the outer implicit against the internal type
+                    let inner_ann_type = AnnotatedType {
+                        inner: field.get().inner.clone_ref(py),
+                        annotation: ann_type.annotation.clone_ref(py),
+                    };
+                    decode_annotated_type(py, parser, &inner_ann_type)?
+                },
+                None => {
+                    // Otherwise, just pass along the internal type as-is.
+                    decode_annotated_type(py, parser, field.get())?
+                },
+            };
+
+            if cls.clone_ref(py).into_bound(py).hasattr(pyo3::intern!(py, "__from_asn1__"))? {
+                cls.call_method(py, "__from_asn1__", (val,), None)?.into_bound(py).into_any()
+            } else {
+                cls.call(py, (val,), None)?.into_bound(py).into_any()
+            }
+        },
         Type::Choice(ts) => match encoding {
             Some(e) => decode_choice_with_encoding(py, parser, ann_type, e.get())?,
             None => {

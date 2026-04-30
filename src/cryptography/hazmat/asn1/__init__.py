@@ -18,10 +18,12 @@ from cryptography.hazmat.asn1.asn1 import (
     Size,
     UTCTime,
     Variant,
+    Wrapper,
     decode_der,
     encode_der,
     sequence,
     set,
+    wraps,
 )
 
 __all__ = [
@@ -40,8 +42,10 @@ __all__ = [
     "Size",
     "UTCTime",
     "Variant",
+    "Wrapper",
     "decode_der",
     "encode_der",
     "sequence",
     "set",
+    "wraps",
 ]

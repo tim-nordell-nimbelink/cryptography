@@ -15,6 +15,7 @@ if sys.version_info < (3, 11):
 
     LiteralString = typing_extensions.LiteralString
 else:
+    get_original_bases = types.get_original_bases
     LiteralString = typing.LiteralString
 
 from cryptography.hazmat.bindings._rust import declarative_asn1
@@ -79,8 +80,7 @@ def _extract_annotation(
         if isinstance(raw_annotation, Default):
             if default is not None:
                 raise TypeError(
-                    f"multiple DEFAULT annotations found in field "
-                    f"'{field_name}'"
+                    f"multiple DEFAULT annotations found in field " f"'{field_name}'"
                 )
             default = raw_annotation.value
         elif isinstance(raw_annotation, declarative_asn1.Encoding):
@@ -99,9 +99,7 @@ def _extract_annotation(
         else:
             raise TypeError(f"unsupported annotation: {raw_annotation}")
 
-    return declarative_asn1.Annotation(
-        default=default, encoding=encoding, size=size
-    )
+    return declarative_asn1.Annotation(default=default, encoding=encoding, size=size)
 
 
 def _normalize_field_type(
@@ -128,11 +126,14 @@ def _normalize_field_type(
             )
 
     optional_type = None
-    if hasattr(field_type, "__asn1_root__"):
-        root_type = field_type.__asn1_root__
+    if root_type := getattr(field_type, "__asn1_root__", None):
         if not isinstance(
             root_type,
-            (declarative_asn1.Type.Sequence, declarative_asn1.Type.Set),
+            (
+                declarative_asn1.Type.Sequence,
+                declarative_asn1.Type.Set,
+                declarative_asn1.Type.Wraps,
+            ),
         ):
             raise TypeError(f"unsupported root type: {root_type}")
         return declarative_asn1.AnnotatedType(
@@ -147,8 +148,7 @@ def _normalize_field_type(
             )
             if optional_type is TLV:
                 raise TypeError(
-                    "optional TLV types (`TLV | None`) are not "
-                    "currently supported"
+                    "optional TLV types (`TLV | None`) are not " "currently supported"
                 )
             annotated_type = _normalize_field_type(optional_type, field_name)
 
@@ -185,8 +185,7 @@ def _normalize_field_type(
             # (`Variant[..] | Variant[..] | etc`) or all non Variants
             are_union_types_tagged = variants[0].tag_name is not None
             if any(
-                (v.tag_name is not None) != are_union_types_tagged
-                for v in variants
+                (v.tag_name is not None) != are_union_types_tagged for v in variants
             ):
                 raise TypeError(
                     "When using `asn1.Variant` in a union, all the other "
@@ -214,14 +213,10 @@ def _normalize_field_type(
             )
 
     elif typing.get_origin(field_type) is builtins.list:
-        inner_type = _normalize_field_type(
-            typing.get_args(field_type)[0], field_name
-        )
+        inner_type = _normalize_field_type(typing.get_args(field_type)[0], field_name)
         rust_field_type = declarative_asn1.Type.SequenceOf(inner_type)
     elif typing.get_origin(field_type) is SetOf:
-        inner_type = _normalize_field_type(
-            typing.get_args(field_type)[0], field_name
-        )
+        inner_type = _normalize_field_type(typing.get_args(field_type)[0], field_name)
         rust_field_type = declarative_asn1.Type.SetOf(inner_type)
     else:
         rust_field_type = declarative_asn1.non_root_python_to_rust(field_type)
@@ -249,9 +244,7 @@ def _normalize_field_type(
 
 # Convert a type to a Variant. Used with types inside Union
 # annotations (T1, T2, etc in `Union[T1, T2, ...]`).
-def _type_to_variant(
-    t: typing.Any, field_name: str
-) -> declarative_asn1.Variant:
+def _type_to_variant(t: typing.Any, field_name: str) -> declarative_asn1.Variant:
     is_annotated = typing.get_origin(t) is typing.Annotated
     inner_type = typing.get_args(t)[0] if is_annotated else t
 
@@ -308,6 +301,8 @@ def _annotate_fields(
 def _register_asn1_sequence(cls: type[U], tag: None | Tag = None) -> None:
     raw_fields = typing.get_type_hints(cls, include_extras=True)
     root = declarative_asn1.Type.Sequence(cls, _annotate_fields(raw_fields), tag)
+    if tag and not isinstance(tag, Implicit):
+        raise TypeError("Decorated tags must be Implicit")
 
     setattr(cls, "__asn1_root__", root)
 
@@ -412,6 +407,38 @@ else:
         )(cls)
         _register_asn1_set(dataclass_cls)
         return dataclass_cls
+
+    class Wrapper(typing.Generic[U]):
+        _value: T
+
+        def __init__(self, value: U) -> None:
+            self._value = value
+
+        def __init_subclass__(cls) -> None:
+            for base in get_original_bases(cls):
+                if typing.get_origin(base) is Wrapper:
+                    wrapped_type = typing.get_args(base)
+                    assert len(wrapped_type) == 1
+                    asn1_type = _normalize_field_type(wrapped_type[0], "")
+                    if getattr(cls, "__asn1_root__", None):
+                        assert RuntimeError("Cannot have two ASN1 roots")
+                    setattr(
+                        cls,
+                        "__asn1_root__",
+                        declarative_asn1.Type.Wraps(cls, asn1_type),
+                    )
+
+            return super().__init_subclass__()
+
+    @typing.dataclass_transform(kw_only_default=True)
+    def wraps(type: typing.Annotated) -> typing.Callable[[type[U]], type[U]]:
+        def decorator(cls):
+            # cls.__asn1_type__ = type
+            asn1_type = _normalize_field_type(type, "")
+            setattr(cls, "__asn1_root__", declarative_asn1.Type.Wraps(cls, asn1_type))
+            return cls
+
+        return decorator
 
 
 # TODO: replace with `Default[U]` once the min Python version is >= 3.12
