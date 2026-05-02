@@ -21,6 +21,7 @@ fn read_value<'a, T: asn1::SimpleAsn1Readable<'a>>(
         Some(e) => match e.get() {
             Encoding::Implicit(n, c) => parser.read_implicit_element_with_class::<T>(*n, to_asn1_tagclass(c)),
             Encoding::Explicit(n, c) => parser.read_explicit_element_with_class::<T>(*n, to_asn1_tagclass(c)),
+            Encoding::All() => parser.read_element::<T>(),
         },
         None => parser.read_element::<T>(),
     }?;
@@ -173,6 +174,7 @@ fn decode_tlv<'a>(
                 ),
             ))?,
             Encoding::Explicit(n, c)  => parser.read_explicit_element_with_class::<asn1::Tlv<'_>>(*n, to_asn1_tagclass(c)),
+            Encoding::All() => parser.read_element::<asn1::Tlv<'_>>(),
         },
         None => parser.read_element::<asn1::Tlv<'_>>(),
     }?;
@@ -204,6 +206,11 @@ fn decode_choice_with_encoding<'a>(
     encoding: &Encoding,
 ) -> ParseResult<pyo3::Bound<'a, pyo3::PyAny>> {
     match encoding {
+        Encoding::All(..) => Err(CryptographyError::Py(
+            pyo3::exceptions::PyValueError::new_err(
+                "invalid type definition: CHOICE fields cannot capture all",
+            ),
+        ))?,
         Encoding::Implicit(..) => Err(CryptographyError::Py(
             // CHOICEs cannot be IMPLICIT. See X.680 section 31.2.9.
             pyo3::exceptions::PyValueError::new_err(
@@ -251,6 +258,27 @@ pub(crate) fn decode_annotated_type<'a>(
         match parser.peek_tag() {
             Some(next_tag) if is_tag_valid_for_type(py, next_tag, inner, encoding) => (),
             _ => return Ok(default.bind(py).clone()),
+        }
+    }
+
+    if let Some(e) = encoding {
+        match e.get() {
+            Encoding::All() => {
+                let extras = pyo3::types::PyList::empty(py);
+                while let Ok(tlv) = parser.read_element::<asn1::Tlv<'_>>() {
+                    let val = pyo3::Bound::new(
+                        py,
+                        Tlv {
+                            tag_bytes: pyo3::types::PyBytes::new(py, tlv.tag_bytes()).unbind(),
+                            data_index: tlv.full_data().len() - tlv.data().len(),
+                            full_data: pyo3::types::PyBytes::new(py, tlv.full_data()).unbind(),
+                        },
+                    );
+                    extras.append(val?.into_any())?;
+                };
+                return Ok(extras.into_any())
+            },
+            _ => ()
         }
     }
 

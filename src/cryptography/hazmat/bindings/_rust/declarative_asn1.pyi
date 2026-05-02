@@ -43,6 +43,7 @@ class Annotation:
 class Encoding:
     Implicit: typing.ClassVar[type]
     Explicit: typing.ClassVar[type]
+    All: typing.ClassVar[type]
 
 # TagClass is a Rust enum with tuple variants. For now, we express the type
 # annotations like this:

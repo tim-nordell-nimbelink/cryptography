@@ -19,6 +19,7 @@ fn write_value<T: SimpleAsn1Writable>(
         Some(e) => match e.get() {
             Encoding::Implicit(n, c) => writer.write_implicit_element_with_class(value, *n, to_asn1_tagclass(c)),
             Encoding::Explicit(n, c) => writer.write_explicit_element_with_class(value, *n, to_asn1_tagclass(c)),
+            Encoding::All() => writer.write_element(value),
         },
         None => writer.write_element(value),
     }
@@ -256,6 +257,13 @@ impl asn1::Asn1Writable for AnnotatedTypeObject<'_> {
                                 }
                                 Encoding::Explicit(n, c) => {
                                     return writer.write_explicit_element_with_class(&object, *n, to_asn1_tagclass(c))
+                                }
+                                Encoding::All() => {
+                                    return Err(CryptographyError::Py(
+                                        pyo3::exceptions::PyValueError::new_err(
+                                            "CHOICE fields cannot be ALL".to_string(),
+                                        ),
+                                    ));
                                 }
                             },
                             None => return object.write(writer),

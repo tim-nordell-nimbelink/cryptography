@@ -160,6 +160,8 @@ pub enum Encoding {
 
     #[pyo3(constructor = (_0, _1 = None, /))]
     Explicit(u32, Option<pyo3::Py<TagClass>>),
+
+    All(),
 }
 
 #[pyo3::pyclass(frozen, module = "cryptography.hazmat.bindings._rust.asn1")]
@@ -648,6 +650,7 @@ fn check_tag_with_encoding(
         Some(e) => match e.get() {
             Encoding::Implicit(n, c) => asn1::implicit_tag_with_class(*n, to_asn1_tagclass(c), tag_without_encoding),
             Encoding::Explicit(n, c) => asn1::explicit_tag_with_class(*n, to_asn1_tagclass(c)),
+            Encoding::All() => tag_without_encoding,
         },
         None => tag_without_encoding,
     };
@@ -669,7 +672,7 @@ pub(crate) fn is_tag_valid_for_variant(
     // we use the encoding of the variant.
     let encoding_to_match = match encoding {
         Some(e) => match e.get() {
-            Encoding::Implicit(_, _) => &ann_type.annotation.get().encoding,
+            Encoding::All() | Encoding::Implicit(_, _) => &ann_type.annotation.get().encoding,
             Encoding::Explicit(_, _) => encoding,
         },
         None => &ann_type.annotation.get().encoding,
@@ -686,6 +689,14 @@ pub(crate) fn is_tag_valid_for_type(
     type_: &Type,
     encoding: &Option<pyo3::Py<Encoding>>,
 ) -> bool {
+    match encoding {
+        Some(e) => match e.get() {
+            Encoding::All() => return true,
+            _ => ()
+        },
+        _ => ()
+    }
+
     match type_ {
         Type::Sequence(_, _, sequence_tag) => check_tag_with_encoding(asn1::Sequence::TAG, select_encoding(encoding, sequence_tag), tag),
         Type::Set(_, _) => check_tag_with_encoding(asn1::Set::TAG, encoding, tag),
@@ -725,6 +736,7 @@ pub(crate) fn is_tag_valid_for_type(
                     // (they are caught first at the Python level)
                     Encoding::Implicit(_, _) => false,
                     Encoding::Explicit(n, c) => tag == asn1::explicit_tag_with_class(*n, to_asn1_tagclass(c)),
+                    Encoding::All() => true,
                 },
                 // When reading TLVs we accept any tag
                 None => true,

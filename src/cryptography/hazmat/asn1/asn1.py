@@ -449,6 +449,7 @@ class Default(typing.Generic[U]):
 
 SetOf = declarative_asn1.SetOf
 
+All = declarative_asn1.Encoding.All
 Explicit = declarative_asn1.Encoding.Explicit
 Implicit = declarative_asn1.Encoding.Implicit
 
